@@ -130,7 +130,7 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/scruple-stratum-bridge.exe "staging/scruple-pool-${TAG}-windows-x86_64/" 2>/dev/null || true
           cp LICENSE README.md "staging/scruple-pool-${TAG}-windows-x86_64/"
           (cd staging && zip -r "../dist/scruple-pool-${TAG}-windows-x86_64.zip" "scruple-pool-${TAG}-windows-x86_64")
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows-x86_64
           path: dist/*
@@ -141,7 +141,7 @@ jobs:
     needs: [build-linux-x86_64, build-linux-arm64, build-windows-x86_64]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           pattern: release-*
           path: release-files
