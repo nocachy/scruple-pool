@@ -23,11 +23,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libssl-dev
       - name: Build release binaries
-        run: cargo build --release --workspace
+        run: |
+          set -euo pipefail
+          cargo build --release --workspace
       - name: Package archive
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
           mkdir -p dist "staging/scruple-pool-${TAG}-linux-x86_64"
           cp target/release/scruple-pool "staging/scruple-pool-${TAG}-linux-x86_64/"
           cp target/release/scruple-stratum-bridge "staging/scruple-pool-${TAG}-linux-x86_64/" 2>/dev/null || true
@@ -52,23 +55,39 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu g++-aarch64-linux-gnu cmake ninja-build pkg-config
       - name: Patch randomx-rs for ARM64
         run: |
+          set -euo pipefail
           cargo fetch
-          if ls ~/.cargo/registry/src/index.crates.io-*/randomx-rs-* 1> /dev/null 2>&1; then
-            cp -r ~/.cargo/registry/src/index.crates.io-*/randomx-rs-* /tmp/randomx-rs-arm64
-            sed -i 's/"native"/"armv8-a+crypto"/g' /tmp/randomx-rs-arm64/build.rs
-            printf '\n[patch.crates-io]\nrandomx-rs = { path = "/tmp/randomx-rs-arm64" }\n' >> Cargo.toml
-          fi
+
+          RANDOMX_MANIFEST=$(cargo metadata --format-version 1 | python3 -c '
+          import json, sys
+          meta = json.load(sys.stdin)
+          pkg = next(p for p in meta["packages"] if p["name"] == "randomx-rs")
+          print(pkg["manifest_path"])
+          ')
+          RANDOMX_SRC_DIR=$(dirname "$RANDOMX_MANIFEST")
+
+          rm -rf /tmp/randomx-rs-arm64
+          cp -r "$RANDOMX_SRC_DIR" /tmp/randomx-rs-arm64
+          # Use baseline armv8-a (without +crypto) so Raspberry Pi 3/4 CPUs do not SIGILL
+          sed -i 's/"native"/"armv8-a"/g' /tmp/randomx-rs-arm64/build.rs
       - name: Cross-compile release binaries for aarch64
         run: |
+          set -euo pipefail
           export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
           export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
           export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
           export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
-          cargo build --release --workspace --offline --target aarch64-unknown-linux-gnu
+          cargo build \
+            --release \
+            --workspace \
+            --offline \
+            --target aarch64-unknown-linux-gnu \
+            --config 'patch.crates-io.randomx-rs.path="/tmp/randomx-rs-arm64"'
       - name: Package archive
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
           mkdir -p dist "staging/scruple-pool-${TAG}-linux-aarch64-raspi"
           cp target/aarch64-unknown-linux-gnu/release/scruple-pool "staging/scruple-pool-${TAG}-linux-aarch64-raspi/"
           cp target/aarch64-unknown-linux-gnu/release/scruple-stratum-bridge "staging/scruple-pool-${TAG}-linux-aarch64-raspi/" 2>/dev/null || true
@@ -93,6 +112,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends mingw-w64 ninja-build cmake
       - name: Cross-compile Windows release binaries
         run: |
+          set -euo pipefail
           RUSTFLAGS="-C target-cpu=x86-64-v3 -C linker=x86_64-w64-mingw32-gcc \
             -C link-arg=-Wl,-Bstatic -C link-arg=-lstdc++ -C link-arg=-lwinpthread \
             -C link-arg=-Wl,-Bdynamic -C link-arg=-ladvapi32 \
@@ -104,6 +124,7 @@ jobs:
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          set -euo pipefail
           mkdir -p dist "staging/scruple-pool-${TAG}-windows-x86_64"
           cp target/x86_64-pc-windows-gnu/release/scruple-pool.exe "staging/scruple-pool-${TAG}-windows-x86_64/"
           cp target/x86_64-pc-windows-gnu/release/scruple-stratum-bridge.exe "staging/scruple-pool-${TAG}-windows-x86_64/" 2>/dev/null || true
@@ -116,6 +137,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux-x86_64, build-linux-arm64, build-windows-x86_64]
     runs-on: ubuntu-latest
     steps:
@@ -126,11 +148,12 @@ jobs:
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
         run: |
+          set -euo pipefail
           cd release-files
           sha256sum * > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: "scruple-pool ${{ github.event.inputs.tag || github.ref_name }}"
+          tag_name: ${{ github.ref_name }}
+          name: "scruple-pool ${{ github.ref_name }}"
           generate_release_notes: true
           files: release-files/*
